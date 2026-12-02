@@ -6,6 +6,13 @@ on:
   pull_request:
     types: ["opened", "synchronize"]
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
 jobs:
   e2e:
     name: E2E
@@ -14,7 +21,7 @@ jobs:
       POSTGRESQL_URL: postgres://user:password@localhost:5432/testdb
     services:
       postgres:
-        image: postgres:15
+        image: postgres:18
         ports:
           - 5432:5432
         env:
@@ -27,18 +34,18 @@ jobs:
           --health-timeout=5s
           --health-retries=5
     steps:
-      - uses: actions/checkout@v6
-      - uses: pnpm/action-setup@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: latest
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: lts/*
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter=@core-internal/e2e-tests run pw:setup
       - run: pnpm --filter=@core-internal/e2e-tests run pw:test
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: playwright-report
