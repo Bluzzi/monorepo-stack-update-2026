@@ -6,14 +6,13 @@ RUN npm install -g pnpm
 
 # Install dependencies:
 COPY ./package.json5 ./pnpm-lock.yaml ./pnpm-workspace.yaml ./
-COPY ./modules/backend/package.json ./modules/backend/
+COPY ./services/backend/package.json ./services/backend/
 
-###########################
-# GENERATED COPY COMMANDS #
-###########################
-COPY ./packages/database/ ./packages/database/
-COPY ./services/backend/  ./services/backend/
-###########################
+COPY ./packages/database ./packages/database/
+
+#== GENERATED FROM scripts/dockerfile-dependencies ==#
+COPY ./packages/database/package.json ./packages/database/
+#== GENERATED FROM scripts/dockerfile-dependencies ==#
 
 RUN pnpm install --frozen-lockfile
 
@@ -24,5 +23,5 @@ COPY . .
 ENV NODE_ENV="production"
 
 # Run the server:
-WORKDIR /app/modules/backend
+WORKDIR /app/services/backend
 CMD pnpm run start

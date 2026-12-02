@@ -4,71 +4,78 @@ import { execSync } from "node:child_process";
 import { join, normalize, sep } from "node:path";
 import { z } from "zod";
 
-type Package = {
-  path: string;
-  dependencies?: Record<string, Package>;
-};
+const serviceSchema = z.object({ name: z.string(), path: z.string() });
+type Service = z.infer<typeof serviceSchema>;
 
-const packageSchema: z.ZodType<Package> = z.object({
+type Dep = { path: string; dependencies?: Record<string, Dep>; devDependencies?: Record<string, Dep> };
+
+const depSchema: z.ZodType<Dep> = z.object({
   path: z.string(),
-  dependencies: z.lazy(() => z.record(z.string(), packageSchema)).optional(),
+  dependencies: z.lazy(() => z.record(z.string(), depSchema)).optional(),
+  devDependencies: z.lazy(() => z.record(z.string(), depSchema)).optional(),
 });
 
-const packageListSchema = z.array(z.object({
-  name: z.string(),
+const treeSchema = z.array(z.object({
   path: z.string(),
-  dependencies: z.lazy(() => z.record(z.string(), packageSchema)).optional(),
+  dependencies: z.record(z.string(), depSchema).optional(),
+  devDependencies: z.record(z.string(), depSchema).optional(),
 }));
 
 export default {
-  description: "Get the dependencies of a service to be used in a Dockerfile",
+  description: "Generate Dockerfile COPY instructions for a service's workspace dependencies",
   execute: async () => {
-    // Fetch all core services with their workspace dependencies:
-    const output = execSync(
-      "pnpm list --filter=@core-service/* --only-projects --depth Infinity --json",
-      { encoding: "utf8" },
-    ).trim();
-    const packages = packageListSchema.safeParse(JSON.parse(output));
-    if (!packages.success) {
-      console.error(`Error while parsing data: ${packages.error.message}`);
-      return;
-    }
+    const pnpm = (args: string) => execSync(`pnpm ${args}`, { encoding: "utf8" }).trim();
+
+    // Fetch all core services (depth 0 = names and paths only):
+    const services = z.array(serviceSchema).parse(
+      JSON.parse(pnpm("list --filter=@core-service/* --filter=@core-package/database --only-projects --depth 0 --json")),
+    );
 
     // Prompt the user to select services:
-    const services = await checkbox({
+    const selected: Service[] = await checkbox({
       message: "Select services",
-      choices: packages.data.map((pkg) => ({ name: pkg.name, value: pkg })),
+      choices: services.map((s) => ({ name: s.name, value: s })),
     });
 
+    if (selected.length === 0) return;
+
     // Resolve the monorepo root path:
-    const monorepoRootPath = execSync(
-      "pnpm --workspace-root exec node -e \"process.stdout.write(process.cwd())\"",
-      { encoding: "utf8" },
-    );
-    const pathPrefix = normalize(join(monorepoRootPath, sep));
+    const rootPrefix = normalize(join(
+      pnpm(`--workspace-root exec node -e "process.stdout.write(process.cwd())"`),
+      sep,
+    ));
+
+    // Collect all workspace paths from a dependency tree (recursive):
+    const collectPaths = (node: Dep, acc = new Set<string>()): Set<string> => {
+      acc.add(node.path);
+      for (const dep of Object.values(node.dependencies ?? {})) collectPaths(dep, acc);
+      for (const dep of Object.values(node.devDependencies ?? {})) collectPaths(dep, acc);
+      return acc;
+    };
 
     // Print COPY instructions for each selected service:
-    for (const service of services) {
-      console.log(
-        ["", "-".repeat(process.stdout.columns), service.name, "-".repeat(process.stdout.columns)].join("\n"),
+    for (const service of selected) {
+      // Resolve the full transitive dependency tree for this service:
+      const tree = treeSchema.parse(
+        JSON.parse(pnpm(`list --filter=${service.name} --only-projects --depth Infinity --json`)),
       );
 
-      // Collect all unique workspace paths via DFS:
-      const uniquePaths = new Set<string>();
-      const stack: Package[] = [service];
-      while (stack.length > 0) {
-        const current = stack.pop()!;
-        uniquePaths.add(current.path);
-        if (current.dependencies) {
-          stack.push(...Object.values(current.dependencies));
-        }
-      }
+      // Collect all dep paths, excluding the service itself:
+      const allPaths = new Set<string>();
+      for (const node of tree) collectPaths(node, allPaths);
+      allPaths.delete(service.path);
 
       // Format and output COPY instructions:
-      const paths = [...uniquePaths].map((p) => p.replaceAll(pathPrefix, "").replaceAll(sep, "/"));
-      const maxLength = Math.max(...paths.map((p) => p.length));
-      for (const p of paths.sort()) {
-        console.log(`COPY ./${p}/ ${" ".repeat(maxLength - p.length)}./${p}/`);
+      const relativePaths = [...allPaths]
+        .map((p) => p.replaceAll(rootPrefix, "").replaceAll(sep, "/"))
+        .sort();
+      const maxLength = Math.max(...relativePaths.map((p) => p.length));
+
+      const hr = "-".repeat(process.stdout.columns);
+      console.log(`\n${hr}\n${service.name}\n${hr}`);
+
+      for (const p of relativePaths) {
+        console.log(`COPY ./${p}/package.json ${" ".repeat(maxLength - p.length)}./${p}/`);
       }
     }
   },
