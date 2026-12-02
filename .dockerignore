@@ -1,6 +1,8 @@
 **/node_modules
 
+.git
+
 **/.next
-**/modules/**/dist
+**/services/**/dist
 **/build
 **/.react-router

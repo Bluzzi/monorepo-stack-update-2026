@@ -1,22 +1,32 @@
-FROM node:26-alpine AS development-dependencies-env
-COPY . /app
-WORKDIR /app
-RUN npm ci
-
-FROM node:26-alpine AS production-dependencies-env
-COPY ./package.json package-lock.json /app/
-WORKDIR /app
-RUN npm ci --omit=dev
-
-FROM node:26-alpine AS build-env
-COPY . /app/
-COPY --from=development-dependencies-env /app/node_modules /app/node_modules
-WORKDIR /app
-RUN npm run build
-
 FROM node:26-alpine
-COPY ./package.json package-lock.json /app/
-COPY --from=production-dependencies-env /app/node_modules /app/node_modules
-COPY --from=build-env /app/build /app/build
 WORKDIR /app
-CMD ["npm", "run", "start"]
+
+# Install PNPM:
+RUN npm install -g pnpm
+
+# Install dependencies:
+COPY ./package.json5 ./pnpm-lock.yaml ./pnpm-workspace.yaml ./
+COPY ./services/frontend/package.json ./services/frontend/
+
+COPY ./packages/database ./packages/database/
+
+#== GENERATED FROM scripts/dockerfile-dependencies ==#
+COPY ./packages/database/package.json ./packages/database/
+COPY ./packages/ui-kit/package.json   ./packages/ui-kit/
+COPY ./services/backend/package.json  ./services/backend/
+#== GENERATED FROM scripts/dockerfile-dependencies ==#
+
+RUN pnpm install --frozen-lockfile
+
+# Copy all folders and files:
+COPY . .
+
+# Define environment variables for execution:
+ENV NODE_ENV="production"
+
+# Build React Router:
+RUN pnpm --filter=@core-service/frontend run build
+
+# Run the server:
+WORKDIR /app/services/frontend
+CMD pnpm run start
