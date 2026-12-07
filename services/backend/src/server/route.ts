@@ -27,6 +27,7 @@ export const fastifyRoutes = (server: FastifyInstance): void => {
         if (!inputParsed.success) {
           throw new HTTPException("Invalid input data");
         }
+        request.body = inputParsed.data;
 
         // Handle the request:
         const outputParsed = route.output.safeParse(await route.handler(request));
